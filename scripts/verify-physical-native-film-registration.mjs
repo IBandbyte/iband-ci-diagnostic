@@ -4043,7 +4043,7 @@ try{
      const publicationArrived=new Promise(r=>notifyPublication=r);
      const publicationHeld=new Promise(r=>releaseNewer=r);
      assert.equal(localPublicationBarrier,null);
-     let stagedVisits=0,stagedEvidence,abortEvidence;
+     let stagedVisits=0,stagedEvidence,abortEvidence,abortMonitor=null;
      let notifyFailed;const failedResponse=new Promise(r=>notifyFailed=r);
      const failedResponseHeld=new Promise(r=>releaseFailedResponse=r);
      localPublicationBarrier=async (evidence,session)=>{
@@ -4057,8 +4057,8 @@ try{
       const started=e=>{if(e.commandName==='abortTransaction'&&e.command.lsid?.id?.toUUID().toString()===evidence.sessionId)commandIds.add(e.requestId)};
       const succeeded=e=>{if(e.commandName==='abortTransaction'&&commandIds.has(e.requestId)&&e.reply?.ok===1)acknowledged=true};
       client.on('commandStarted',started);client.on('commandSucceeded',succeeded);
-      try{await session.abortTransaction();assert.equal(session.inTransaction(),false);assert.equal(acknowledged,true);assert.equal(commandIds.size,1);abortEvidence={sessionId:evidence.sessionId,requestIds:[...commandIds],acknowledged};}
-      finally{client.off('commandStarted',started);client.off('commandSucceeded',succeeded);}
+      abortMonitor={read:()=>({sessionId:evidence.sessionId,requestIds:[...commandIds],acknowledged,inTransaction:session.inTransaction()}),close:()=>{client.off('commandStarted',started);client.off('commandSucceeded',succeeded);}};
+      // withTransaction owns the abort; throwing once lets the driver issue it.
       throw stagedPublicationAbort;
      };
      await peer.route('**/native-authority/studio/strict-conversation-settle',async route=>{
@@ -4133,7 +4133,8 @@ try{
      releaseNewer();
      const failed=await Promise.race([failedResponse,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('aborted publication response not observed')),15000);t.unref()})]);
      assert.equal(failed.status,503);assert.deepEqual(failed.body,{ok:false,reason:'diagnostic-staged-publication-abort'});
-     assert.ok(abortEvidence?.acknowledged);assert.equal(abortEvidence.sessionId,stagedEvidence.sessionId);
+     assert.ok(abortMonitor);abortEvidence=abortMonitor.read();abortMonitor.close();abortMonitor=null;
+     assert.equal(abortEvidence.acknowledged,true);assert.equal(abortEvidence.requestIds.length,1);assert.equal(abortEvidence.inTransaction,false);assert.equal(abortEvidence.sessionId,stagedEvidence.sessionId);
      assert.deepEqual(await projects.findOne({_id:proof.projectId}),published);
      assert.deepEqual(await gate.states.findOne({projectId:proof.projectId,ownerId,revoked:false}),activeState);
      assert.deepEqual(await gate.admissions.findOne(activeQuery),activeAdmission);
