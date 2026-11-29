@@ -253,7 +253,6 @@ try{
   const input={...req.body,token:req.get('authorization')?.replace(/^Bearer /,'')};
   const prior=await settlement.recoverInterruptedConversation(input);
   if(prior.reason==='unsettled-writer-held'&&recoverCanonicalUnpublished){
-   if(localCanonicalRecoveryBarrier)await localCanonicalRecoveryBarrier(input);
    const result=await recoverCanonicalUnpublished(input);
    if(localRecoveryResponseBarrier&&await localRecoveryResponseBarrier(input,result,req,res))return;
    return res.json(result);
@@ -518,6 +517,8 @@ try{
      if(result?.authorized!==true||typeof result.resultPayload?.text!=='string')return deny;
      const creatorMessage={id:binding.creatorTurnId,role:'creator',text:binding.creatorText};
      const mentorMessage={id:'mentor-'+binding.creatorTurnId,role:'mentor',text:result.resultPayload.text,metadata:{backendMetadata:{creatorTurnId:binding.creatorTurnId}}};
+     // Synchronize only after both callers have independently captured the same durable binding and canonical result.
+     if(localCanonicalRecoveryBarrier)await localCanonicalRecoveryBarrier({token,selectionVaultId,projectId,binding,result});
      const committed=await strict.settleConversation({token,selectionVaultId,projectId,operationId:binding.operationId,creatorTurnId:binding.creatorTurnId,expectedRevision:binding.expectedRevision,fence:binding.fence,creatorMessage,mentorMessage});
      if(!committed.ok)return settlement.recoverInterruptedConversation({token,selectionVaultId,projectId});
      return settlement.recoverInterruptedConversation({token,selectionVaultId,projectId});
