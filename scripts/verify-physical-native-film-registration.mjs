@@ -6000,8 +6000,26 @@ try{
     const row=await raceExecutions.findOne({principalId:ownerId,projectId:proof.projectId,creatorTurnId:final.state.conversationMessages.at(-2).id,phase:'settled'});
     assert.ok(row);const canonical=await composed.execution.authority.readCanonicalResult({executionId:row.executionId});
     assert.equal(canonical.authorized,true);assert.equal(canonical.resultPayload.text,final.state.conversationMessages.at(-1).text);
-    await continuationPage.reload();
-    await continuationPage.getByRole('status',{name:'Studio authority locked'}).waitFor({timeout:15000});
+    // The diagnostic entry rewrites history to /studio. Serve that same
+    // disposable entry for the actual document reload, not Vite's default index.
+    assert.equal(new URL(continuationPage.url()).pathname,'/studio');
+    let reloadDocuments=0;
+    const reloadRoute=async route=>{
+     assert.equal(route.request().isNavigationRequest(),true);
+     assert.equal(route.request().resourceType(),'document');
+     const response=await route.fetch({url});
+     assert.equal(response.ok(),true);
+     reloadDocuments++;
+     await route.fulfill({response});
+    };
+    await continuationPage.route('**/studio',reloadRoute);
+    try{
+     await continuationPage.reload();
+     await continuationPage.getByRole('status',{name:'Studio authority locked'}).waitFor({timeout:15000});
+     assert.equal(reloadDocuments,1);
+     assert.equal(new URL(continuationPage.url()).pathname,'/studio');
+     assert.equal(await continuationPage.evaluate(()=>performance.getEntriesByType('navigation')[0]?.type),'reload');
+    }finally{await continuationPage.unroute('**/studio',reloadRoute);}
     await continuationPage.evaluate(token=>{globalThis.__nativeToken=token;globalThis.__nativeSignIn()},owner);
     for(const msg of final.state.conversationMessages.filter(m=>m.role==='creator')){
      const locator=continuationPage.getByLabel('Committed conversation transcript').getByText(msg.text,{exact:true});
