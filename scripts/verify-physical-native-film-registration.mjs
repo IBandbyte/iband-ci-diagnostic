@@ -520,8 +520,15 @@ try{
      // Synchronize only after both callers have independently captured the same durable binding and canonical result.
      if(localCanonicalRecoveryBarrier)await localCanonicalRecoveryBarrier({token,selectionVaultId,projectId,binding,result});
      const committed=await strict.settleConversation({token,selectionVaultId,projectId,operationId:binding.operationId,creatorTurnId:binding.creatorTurnId,expectedRevision:binding.expectedRevision,fence:binding.fence,creatorMessage,mentorMessage});
-     if(!committed.ok)return settlement.recoverInterruptedConversation({token,selectionVaultId,projectId});
-     return settlement.recoverInterruptedConversation({token,selectionVaultId,projectId});
+     // Each caller captured the same authenticated bound turn before settlement.
+     // Generic discovery can lose that identity after a competing caller retires
+     // the writer. Read the exact durable receipt and retire idempotently instead.
+     const receipt=await settlement.readConversationReceipt({token,projectId,operationId:binding.operationId});
+     if(!receipt.ok||receipt.creatorTurnId!==binding.creatorTurnId||receipt.committedRevision!==binding.expectedRevision+1||!receipt.serverCommitId)return settlement.recoverInterruptedConversation({token,selectionVaultId,projectId});
+     if(committed.ok&&committed.serverCommitId&&committed.serverCommitId!==receipt.serverCommitId)return deny;
+     const retired=await settlement.retireConversationWriter({token,selectionVaultId,projectId,operationId:binding.operationId,fence:binding.fence,serverCommitId:receipt.serverCommitId});
+     if(!retired.ok)return deny;
+     return {ok:true,projectId,recovered:true,receipt};
     };
 
     return {strict,hash};
