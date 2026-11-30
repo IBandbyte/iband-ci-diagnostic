@@ -20,7 +20,12 @@ if(phase==='seed'||phase==='seed-post'){
  const result=await projects.updateOne({_id:valid.projectId,revision:0},{$inc:{revision:1},$push:{conversation:{$each:[valid.creatorMessage,valid.mentorMessage]}}},{session});
  assert.equal(result.modifiedCount,1);
  await receipts.insertOne({projectId:valid.projectId,operationId:valid.operationId,creatorTurnId:valid.creatorTurnId,serverCommitId:'kill-commit',committedRevision:1},{session});
- if(phase==='before-commit'){console.log('READY_TO_KILL_BEFORE_COMMIT');process.stdout.write('');setInterval(()=>{},1000)}
+ if(phase==='before-commit'){
+  console.log('READY_TO_KILL_BEFORE_COMMIT');
+  // Keep the transaction staged: never fall through to commit while awaiting SIGKILL.
+  await new Promise(()=>{setInterval(()=>{},1000)});
+  throw new Error('Precommit kill barrier unexpectedly released');
+ }
  await session.commitTransaction();
  console.log('READY_TO_KILL_AFTER_COMMIT');setInterval(()=>{},1000);
  }catch(e){console.error(e);process.exitCode=1}
